@@ -1,0 +1,73 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual Environment
+venv/
+env/
+ENV/
+.venv/
+
+# uv
+.uv/
+uv.lock
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# Project specific
+data/sample_videos/*.mp4
+data/sample_videos/*.webm
+data/expected_outputs/*.png
+data/expected_outputs/*.jpg
+*.mp4
+*.webm
+*.avi
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.log
+
+# Environment variables
+.env
+.env.local
+
+# Output directories (keep structure, ignore content)
+frames/
+output/
+extracted/
