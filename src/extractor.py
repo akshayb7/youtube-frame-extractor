@@ -11,6 +11,8 @@ from PIL import Image
 import imagehash
 from tqdm import tqdm
 
+from src.filter import FrameFilter, adaptive_skip_times
+
 
 class ExtractionError(Exception):
     """Raised when frame extraction fails."""
@@ -24,7 +26,8 @@ class FrameExtractor:
         self,
         output_dir: Path,
         similarity_threshold: int = 5,
-        min_frame_interval: float = 0.5
+        min_frame_interval: float = 0.5,
+        use_smart_filtering: bool = True
     ):
         """
         Initialize frame extractor.
@@ -33,25 +36,28 @@ class FrameExtractor:
             output_dir: Directory to save extracted frames
             similarity_threshold: pHash difference threshold (0-64, lower = more similar)
             min_frame_interval: Minimum seconds between extracted frames
+            use_smart_filtering: Enable intelligent intro/outro/transition detection
         """
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.similarity_threshold = similarity_threshold
         self.min_frame_interval = min_frame_interval
+        self.use_smart_filtering = use_smart_filtering
+        self.filter = FrameFilter() if use_smart_filtering else None
     
     def extract_frames(
         self,
         video_path: Path,
-        skip_start: float = 0.0,
-        skip_end: float = 0.0
+        skip_start: Optional[float] = None,
+        skip_end: Optional[float] = None
     ) -> List[Path]:
         """
         Extract unique frames from video.
         
         Args:
             video_path: Path to video file
-            skip_start: Seconds to skip at start (for intro)
-            skip_end: Seconds to skip at end (for outro)
+            skip_start: Seconds to skip at start (auto-calculated if None)
+            skip_end: Seconds to skip at end (auto-calculated if None)
         
         Returns:
             List of paths to extracted frame images
@@ -73,18 +79,28 @@ class FrameExtractor:
             total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
             duration = total_frames / fps if fps > 0 else 0
             
+            # Auto-calculate skip times if not provided
+            if skip_start is None or skip_end is None:
+                auto_start, auto_end = adaptive_skip_times(duration)
+                skip_start = skip_start if skip_start is not None else auto_start
+                skip_end = skip_end if skip_end is not None else auto_end
+                print(f"📐 Auto-calculated skip times: start={skip_start:.1f}s, end={skip_end:.1f}s")
+            
             # Calculate frame range to process
             start_frame = int(skip_start * fps)
             end_frame = total_frames - int(skip_end * fps)
             
             print(f"Video info: {duration:.1f}s, {fps:.1f} fps, {total_frames} frames")
             print(f"Processing frames {start_frame} to {end_frame}")
+            print(f"Smart filtering: {'enabled' if self.use_smart_filtering else 'disabled'}")
             
             # Extract and deduplicate frames
             extracted_frames = []
             prev_hash = None
+            prev_frame = None
             last_extracted_time = -999  # Force first frame
             frame_count = 0
+            filtered_count = {"intro_outro": 0, "transition": 0, "duplicate": 0, "interval": 0}
             
             # Set starting position
             cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
@@ -103,8 +119,30 @@ class FrameExtractor:
                     
                     current_time = frame_number / fps
                     
+                    # Smart filtering for intro/outro
+                    if self.use_smart_filtering:
+                        is_intro_outro, reason = self.filter.is_likely_intro_outro(
+                            frame, current_time, duration
+                        )
+                        if is_intro_outro:
+                            filtered_count["intro_outro"] += 1
+                            pbar.update(1)
+                            continue
+                        
+                        # Check for transitions
+                        if prev_frame is not None:
+                            is_transition, trans_type = self.filter.is_transition_frame(
+                                frame, prev_frame
+                            )
+                            if is_transition:
+                                filtered_count["transition"] += 1
+                                prev_frame = frame
+                                pbar.update(1)
+                                continue
+                    
                     # Check minimum time interval
                     if current_time - last_extracted_time < self.min_frame_interval:
+                        filtered_count["interval"] += 1
                         pbar.update(1)
                         continue
                     
@@ -117,12 +155,22 @@ class FrameExtractor:
                         extracted_frames.append(frame_path)
                         
                         prev_hash = frame_hash
+                        prev_frame = frame.copy()
                         last_extracted_time = current_time
                         frame_count += 1
+                    else:
+                        filtered_count["duplicate"] += 1
                     
                     pbar.update(1)
             
-            print(f"✅ Extracted {frame_count} unique frames")
+            print(f"\n✅ Extracted {frame_count} unique frames")
+            if self.use_smart_filtering:
+                print(f"📊 Filtering stats:")
+                print(f"   - Intro/outro frames: {filtered_count['intro_outro']}")
+                print(f"   - Transition frames: {filtered_count['transition']}")
+                print(f"   - Duplicate frames: {filtered_count['duplicate']}")
+                print(f"   - Interval filtered: {filtered_count['interval']}")
+            
             return extracted_frames
             
         finally:
